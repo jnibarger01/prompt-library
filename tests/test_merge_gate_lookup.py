@@ -19,10 +19,12 @@ FAKE_GH = textwrap.dedent('''\
     args = sys.argv[1:]
     endpoint = next(a for a in args if not a.startswith('-') and a != 'api')
     fixture = json.loads(os.environ['FAKE_GH_FIXTURE'])
-    if 'actions/runs/' in endpoint:
+    if endpoint.endswith('/jobs'):
         payload = {'jobs': fixture['jobs']}
         if fixture.get('jobs_error'):
             sys.stderr.write('HTTP 500\\n'); sys.exit(1)
+    elif 'actions/runs/' in endpoint:
+        payload = fixture['run']
     else:
         payload = fixture['check_run']
     data = json.dumps(payload)
@@ -57,8 +59,8 @@ class OwnCheckLookupTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_lookup(self, jobs, check_run=None, jobs_error=False):
-        script = self.block + '\necho "OWN_CHECK_ID=$own_check_id"\n'
+    def run_lookup(self, jobs, check_run=None, jobs_error=False, run=None):
+        script = self.block + '\necho "OWN_CHECK_ID=$own_check_id"\necho "OWN_WORKFLOW_ID=$own_workflow_id"\n'
         env = {
             'PATH': f'{self.bin_dir}:{os.environ["PATH"]}',
             'GITHUB_REPOSITORY': 'jnibarger01/prompt-library',
@@ -68,6 +70,7 @@ class OwnCheckLookupTests(unittest.TestCase):
                 'jobs': jobs,
                 'jobs_error': jobs_error,
                 'check_run': check_run or {'node_id': 'CR_kwDOself'},
+                'run': run if run is not None else {'workflow_id': 4242},
             }),
         }
         return subprocess.run(['bash', '-c', 'set -euo pipefail\n' + script],
@@ -80,6 +83,7 @@ class OwnCheckLookupTests(unittest.TestCase):
         r = self.run_lookup([self.job(555), self.job(556, name='other', status='completed')])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('OWN_CHECK_ID=CR_kwDOself', r.stdout)
+        self.assertIn('OWN_WORKFLOW_ID=4242', r.stdout)
 
     def test_zero_matching_jobs_refuses(self):
         r = self.run_lookup([self.job(555, status='completed')])
@@ -106,6 +110,18 @@ class OwnCheckLookupTests(unittest.TestCase):
         r = self.run_lookup([], jobs_error=True)
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn('OWN_CHECK_ID=CR_', r.stdout)
+
+
+    def test_missing_workflow_id_refuses(self):
+        r = self.run_lookup([self.job(555)], run={'workflow_id': None})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('refusing to merge', r.stderr)
+        self.assertNotIn('OWN_WORKFLOW_ID=', r.stdout)
+
+    def test_non_numeric_workflow_id_refuses(self):
+        r = self.run_lookup([self.job(555)], run={'workflow_id': '42; rm'})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('refusing to merge', r.stderr)
 
 
 if __name__ == '__main__':

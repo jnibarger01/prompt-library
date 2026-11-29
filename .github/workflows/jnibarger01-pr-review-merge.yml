@@ -107,6 +107,15 @@ jobs:
             echo "Unable to resolve this gate's check-run node ID; refusing to merge." >&2
             exit 1
           fi
+          # Earlier runs of this same gate workflow on the same head (a failed
+          # attempt, a timeout, a run cancelled by cancel-in-progress) must not
+          # block a re-evaluation. Exempt only check runs from this workflow,
+          # matched by workflow database ID, never by display name alone.
+          own_workflow_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.workflow_id')"
+          if [[ ! "$own_workflow_id" =~ ^[0-9]+$ ]]; then
+            echo "Unable to resolve this gate's workflow ID; refusing to merge." >&2
+            exit 1
+          fi
 
           ready=false
           last_reason="waiting for review/check state"
@@ -154,6 +163,7 @@ jobs:
                                     id
                                     status
                                     conclusion
+                                    checkSuite { workflowRun { workflow { databaseId } } }
                                   }
                                   ... on StatusContext {
                                     context
@@ -210,11 +220,13 @@ jobs:
                         and (.commit.oid // "") == $sha)]
               | length' <<<"$snapshot")"
 
-            pending_checks="$(jq --arg own_check_id "$own_check_id" '
+            pending_checks="$(jq --arg own_check_id "$own_check_id" --argjson own_workflow_id "$own_workflow_id" '
               [.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]?
                | select(
                    (.__typename == "CheckRun"
                     and .id != $own_check_id
+                    and ((.name == "PR review and merge gate"
+                          and (.checkSuite.workflowRun.workflow.databaseId // null) == $own_workflow_id) | not)
                     and .status != "COMPLETED")
                    or
                    (.__typename == "StatusContext"
@@ -222,11 +234,13 @@ jobs:
                  )]
               | length' <<<"$snapshot")"
 
-            failed_checks="$(jq --arg own_check_id "$own_check_id" '
+            failed_checks="$(jq --arg own_check_id "$own_check_id" --argjson own_workflow_id "$own_workflow_id" '
               [.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]?
                | select(
                    (.__typename == "CheckRun"
                     and .id != $own_check_id
+                    and ((.name == "PR review and merge gate"
+                          and (.checkSuite.workflowRun.workflow.databaseId // null) == $own_workflow_id) | not)
                     and .status == "COMPLETED"
                     and ((.conclusion // "") != "SUCCESS")
                     and ((.conclusion // "") != "NEUTRAL")
