@@ -13,6 +13,7 @@ export const CORPUS_FILES = [
   "jace-oneshot-prompts.json",
   "rea-prompts.json",
   "claude-code-prompts.json",
+  "agent-skills-prompts.json",
 ].map((name) => path.join(dataDir, name));
 
 // Retain the primary corpus path for callers that need the original file.
