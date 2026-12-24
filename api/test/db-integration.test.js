@@ -85,7 +85,7 @@ describe("PostgreSQL migrations + corpus import (Slice 4)", () => {
       [corpusIds]
     );
     expect(rows.length).toBe(corpus.length);
-    expect(corpus.length).toBe(2364);
+    expect(corpus.length).toBe(2374);
     const dbIds = new Set(rows.map((r) => r.id));
     for (const id of corpusIds) {
       expect(dbIds.has(id)).toBe(true);
